@@ -40,6 +40,7 @@ import styles from './AuthFileCard.module.scss';
 
 export type AuthFileCardProps = {
   file: AuthFileItem;
+  currentConcurrency?: number | null;
   compact: boolean;
   selected: boolean;
   resolvedTheme: ResolvedTheme;
@@ -222,6 +223,18 @@ export function AuthFileCard(props: AuthFileCardProps) {
       </div>
 
       <div className={styles.metaRow}>
+        {file.concurrency !== undefined && (
+          <span className={styles.metaPriority} title={t('auth_files.concurrency_limit_hint')}>
+            <span className={styles.metaMetricLabel}>{t('auth_files.concurrency_current')}</span>
+            <span>
+              {props.currentConcurrency === null
+                ? '—'
+                : (props.currentConcurrency ?? file.currentConcurrency ?? '—')}
+              {' / '}
+              {file.concurrency || '∞'}
+            </span>
+          </span>
+        )}
         <span title={t('auth_files.file_size')}>{file.size ? formatFileSize(file.size) : '-'}</span>
         <span className={styles.metaDivider} aria-hidden="true">
           ·

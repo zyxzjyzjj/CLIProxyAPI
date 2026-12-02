@@ -7,10 +7,11 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Input } from '@/components/ui/Input';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { useNotificationStore } from '@/stores';
-import type {
-  PrefixProxyEditorField,
-  PrefixProxyEditorFieldValue,
-  PrefixProxyEditorState,
+import {
+  validConcurrencyLimit,
+  type PrefixProxyEditorField,
+  type PrefixProxyEditorFieldValue,
+  type PrefixProxyEditorState,
 } from '@/features/authFiles/hooks/useAuthFilesPrefixProxyEditor';
 import {
   supportsAuthFileSiwc,
@@ -28,6 +29,7 @@ import styles from './AuthFileDetailsSheet.module.scss';
 const DERIVED_INFO_KEYS = [
   'successCount',
   'failureCount',
+  'currentConcurrency',
   'recentRequests',
   'runtimeOnly',
   'authIndex',
@@ -159,6 +161,7 @@ export function AuthFileDetailsSheet(props: AuthFileDetailsSheetProps) {
               !editor?.json ||
               Boolean(editor?.headersTouched && editor.headersError) ||
               Boolean(editor?.weightError) ||
+              !validConcurrencyLimit(editor?.concurrency) ||
               Boolean(credentialPolicyError(editor?.policy))
             }
           >
@@ -216,6 +219,24 @@ export function AuthFileDetailsSheet(props: AuthFileDetailsSheetProps) {
                     disabled={disableControls || editor.saving || !editor.json}
                     onChange={(e) => onChange('priority', e.target.value)}
                   />
+                  {editor.concurrency !== undefined && (
+                    <Input
+                      label={t('auth_files.concurrency_limit')}
+                      type="number"
+                      min={0}
+                      max={1_000_000}
+                      step={1}
+                      value={editor.concurrency}
+                      hint={t('auth_files.concurrency_limit_hint')}
+                      error={
+                        validConcurrencyLimit(editor.concurrency)
+                          ? undefined
+                          : t('auth_files.concurrency_invalid')
+                      }
+                      disabled={disableControls || editor.saving || !editor.json}
+                      onChange={(e) => onChange('concurrency', e.target.value)}
+                    />
+                  )}
                   <Input
                     label={t('auth_files.weight_label')}
                     type="number"

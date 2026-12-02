@@ -41,7 +41,12 @@ type AuthFileHeadersErrorKey =
 type AuthFileContentErrorKey =
   'auth_files.prefix_proxy_invalid_json' | 'auth_files.prefix_proxy_html_challenge';
 type AuthFileWeightErrorKey = 'auth_files.weight_invalid_integer' | 'auth_files.weight_invalid_max';
-type AuthFileEditorErrorKey = AuthFileHeadersErrorKey | AuthFileWeightErrorKey;
+type AuthFileEditorErrorKey =
+  AuthFileHeadersErrorKey | AuthFileWeightErrorKey | 'auth_files.concurrency_invalid';
+
+export function validConcurrencyLimit(value?: string): boolean {
+  return !value || (/^\d+$/.test(value) && Number(value) <= 1_000_000);
+}
 
 export type PrefixProxyEditorField =
   | CredentialPolicyField
@@ -49,6 +54,7 @@ export type PrefixProxyEditorField =
   | 'proxyUrl'
   | 'priority'
   | 'weight'
+  | 'concurrency'
   | 'disableCooling'
   | 'websockets'
   | 'usingApi'
@@ -75,6 +81,7 @@ export type PrefixProxyEditorState = {
   proxyUrl: string;
   priority: string;
   weight: string;
+  concurrency?: string;
   weightError: string | null;
   disableCooling: boolean;
   disableCoolingTouched: boolean;
@@ -293,6 +300,12 @@ export const buildAuthFileFieldsPatch = (
 ): AuthFileFieldsPatch => {
   const original = editor.json ?? {};
   const patch: AuthFileFieldsPatch = {};
+  if (editor.concurrency !== undefined) {
+    if (!validConcurrencyLimit(editor.concurrency))
+      throw new Error(resolveError('auth_files.concurrency_invalid'));
+    const next = Number(editor.concurrency);
+    if (next !== (original.concurrency ?? 0)) patch.concurrency = next;
+  }
 
   const originalPrefix = normalizeTextField(original.prefix);
   const nextPrefix = editor.prefix.trim();
@@ -410,6 +423,8 @@ const buildPrefixProxyUpdatedText = (
   if (!editor?.json) return editor?.rawText ?? '';
   const patch = buildAuthFileFieldsPatch(editor, resolveError);
   let next: Record<string, unknown> = { ...editor.json };
+  if (patch.concurrency === null) delete next.concurrency;
+  else if (patch.concurrency !== undefined) next.concurrency = patch.concurrency;
   if (patch.prefix !== undefined) {
     if (patch.prefix) {
       next.prefix = patch.prefix;
@@ -495,6 +510,7 @@ export function useAuthFilesPrefixProxyEditor(
   const hasBlockingValidationError = Boolean(
     (prefixProxyEditor?.headersTouched && prefixProxyEditor.headersError) ||
     prefixProxyEditor?.weightError ||
+    !validConcurrencyLimit(prefixProxyEditor?.concurrency) ||
     credentialPolicyError(prefixProxyEditor?.policy)
   );
   const prefixProxyUpdatedText =
@@ -632,6 +648,7 @@ export function useAuthFilesPrefixProxyEditor(
           prefix,
           proxyUrl,
           priority: priority !== undefined ? String(priority) : '',
+          concurrency: file.concurrency === undefined ? undefined : String(json.concurrency ?? 0),
           weight: weight !== undefined ? String(weight) : '',
           weightError: null,
           disableCooling,
@@ -683,6 +700,7 @@ export function useAuthFilesPrefixProxyEditor(
       if (field === 'prefix') return { ...prev, prefix: String(value) };
       if (field === 'proxyUrl') return { ...prev, proxyUrl: String(value) };
       if (field === 'priority') return { ...prev, priority: String(value) };
+      if (field === 'concurrency') return { ...prev, concurrency: String(value) };
       if (field === 'weight') {
         const weight = String(value);
         const error = validateCredentialWeightText(weight);

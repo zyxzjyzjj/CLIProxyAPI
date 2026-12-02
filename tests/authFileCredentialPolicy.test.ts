@@ -262,6 +262,26 @@ describe('auth-file structured credential policy contracts', () => {
     expect(buildAuthFileFieldsPatch(editor, (key) => key)).toEqual({ request_retry: 2 });
   });
 
+  test('supports setting, clearing and validating a per-account concurrency cap', () => {
+    const editor = {
+      json: { concurrency: 2 },
+      providerKey: 'codex',
+      prefix: '',
+      proxyUrl: '',
+      priority: '',
+      weight: '',
+    } as PrefixProxyEditorState;
+    const patch = (concurrency?: string) =>
+      buildAuthFileFieldsPatch({ ...editor, concurrency }, (key) => key);
+    expect(patch('4')).toEqual({ concurrency: 4 });
+    expect(patch('')).toEqual({ concurrency: 0 });
+    expect(patch('0')).toEqual({ concurrency: 0 });
+    expect(patch('2')).toEqual({});
+    expect(patch(undefined)).toEqual({});
+    expect(() => patch('-1')).toThrow('auth_files.concurrency_invalid');
+    expect(() => patch('1.5')).toThrow('auth_files.concurrency_invalid');
+  });
+
   test.each([
     {
       model_aliases: [{ name: '', alias: 'imported-invalid', fork: 'future-value' }],

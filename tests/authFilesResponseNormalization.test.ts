@@ -6,6 +6,21 @@ const responseWithRawFiles = (files: Array<Record<string, unknown>>): AuthFilesR
   ({ files }) as unknown as AuthFilesResponse;
 
 describe('auth-files response normalization', () => {
+  test('shows idle only for a backend that supplied an actual account count', () => {
+    const { files } = normalizeAuthFilesResponse(
+      responseWithRawFiles([
+        { name: 'active.json', concurrency: 2, current_concurrency: 1 },
+        { name: 'idle.json', concurrency: 0, current_concurrency: 0 },
+        { name: 'legacy.json' },
+      ])
+    );
+    expect(files.map((f) => [f.concurrency, f.currentConcurrency])).toEqual([
+      [2, 1],
+      [0, 0],
+      [undefined, undefined],
+    ]);
+  });
+
   test('rejects malformed lists rather than reporting an empty credential inventory', () => {
     for (const invalid of ['<html></html>', {}, { files: null }, { files: [{}] }]) {
       expect(() => normalizeAuthFilesResponse(invalid as AuthFilesResponse)).toThrow(TypeError);

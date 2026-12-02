@@ -40,6 +40,7 @@ export type AuthFileFieldsPatch = {
   headers?: Record<string, string>;
   priority?: number;
   weight?: number | null;
+  concurrency?: number | null;
   disable_cooling?: boolean;
   'disable-cooling'?: boolean;
   websockets?: boolean;
@@ -331,6 +332,8 @@ const normalizeAuthFileEntry = (
     ...(modified > 0 ? { modified } : {}),
     priority,
     weight,
+    concurrency: readIntegerField(entry.concurrency),
+    currentConcurrency: readIntegerField(entry['current_concurrency']),
     ...(note ? { note } : {}),
     ...(email ? { email } : {}),
     ...(projectId ? { projectId } : {}),
@@ -590,6 +593,18 @@ export interface AuthFileCooldownResetResponse {
 }
 
 export const authFilesApi = {
+  getConcurrency: async (signal: AbortSignal): Promise<Map<string, number> | null> => {
+    const response = await apiClient.get<{ active: unknown }>('/credentials/concurrency', {
+      signal,
+    });
+    if (!isRecord(response.active)) return null;
+    const active = new Map<string, number>();
+    for (const [id, value] of Object.entries(response.active)) {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) return null;
+      active.set(id, value);
+    }
+    return active;
+  },
   list: async (lookup?: AuthFileLookup) =>
     normalizeAuthFilesResponse(
       await apiClient.get<AuthFilesResponse>(
@@ -707,8 +722,7 @@ export const authFilesApi = {
     );
   },
 
-  deleteOauthModelAlias: (channel: string) =>
-    updateOauthProviderMap('model-alias', channel),
+  deleteOauthModelAlias: (channel: string) => updateOauthProviderMap('model-alias', channel),
 
   // Get models supported by the credential
   async getModelsForAuthFile(

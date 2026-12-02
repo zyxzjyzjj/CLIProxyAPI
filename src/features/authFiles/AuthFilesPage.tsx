@@ -36,6 +36,7 @@ import { VaultPulse } from '@/features/authFiles/components/VaultPulse';
 import { invalidateAuthFileDerivedCaches } from '@/features/authFiles/cacheInvalidation';
 import { getAuthFileListResults } from '@/features/authFiles/logic';
 import { useAuthFilesData } from '@/features/authFiles/hooks/useAuthFilesData';
+import { useCredentialConcurrency } from '@/features/authFiles/hooks/useCredentialConcurrency';
 import { useModelCatalogSync } from '@/features/authFiles/hooks/useModelCatalogSync';
 import { useAuthFilesModels } from '@/features/authFiles/hooks/useAuthFilesModels';
 import { useAuthFilesOauth } from '@/features/authFiles/hooks/useAuthFilesOauth';
@@ -164,6 +165,11 @@ export function AuthFilesPage() {
   } = useAuthFilesData({ onFilesMutated: invalidateDerivedCaches });
 
   const statusBarCache = useAuthFilesStatusBarCache(files);
+  const activeCredentials = useCredentialConcurrency(
+    isCurrentLayer &&
+      connectionStatus === 'connected' &&
+      files.some((file) => file.currentConcurrency !== undefined)
+  );
 
   const { excluded, excludedError, modelAlias, modelAliasError, loadExcluded, loadModelAlias } =
     useAuthFilesOauth();
@@ -557,6 +563,13 @@ export function AuthFilesPage() {
     <AuthFileCard
       key={getQuotaCacheKey(file)}
       file={file}
+      currentConcurrency={
+        activeCredentials === undefined || !file.id
+          ? file.currentConcurrency
+          : activeCredentials === null
+            ? null
+            : (activeCredentials.get(file.id) ?? 0)
+      }
       compact={compactMode}
       selected={selectedFiles.has(file.name)}
       resolvedTheme={resolvedTheme}

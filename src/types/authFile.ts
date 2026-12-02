@@ -41,6 +41,7 @@ export interface AuthFileCooldownSnapshot {
 }
 
 export interface AuthFileItem {
+  id?: string;
   name: string;
   siwcBindSupported?: boolean;
   useSiwc?: boolean;
@@ -72,6 +73,8 @@ export interface AuthFileItem {
   modified?: number;
   priority?: number;
   weight?: number;
+  concurrency?: number;
+  currentConcurrency?: number;
   note?: string;
   success?: unknown;
   failed?: unknown;
