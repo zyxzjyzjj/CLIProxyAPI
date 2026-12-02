@@ -131,7 +131,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		return nil, errSession
 	}
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
-	httpReq, upstreamBody, err := e.cacheHelperDoc(ctx, from, url, req, doc, auth, opts.Headers)
+	httpReq, upstreamBody, err := e.cacheHelperDoc(ctx, url, req, doc, auth, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -148,6 +148,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		applyCodexHeaders(request, auth, apiKey, true, e.cfg, opts.Headers)
 		applyCodexRoutingHint(ctx, request.Header, auth, upstreamModel, upstreamBody, opts.Headers)
 		applyModelHeaderOverrides(request.Header, upstreamModel)
+		helps.ApplyCodexHTTPFingerprintHeaders(request)
 		alignCodexContentEncoding(request)
 	}
 	prepareHeaders(httpReq)

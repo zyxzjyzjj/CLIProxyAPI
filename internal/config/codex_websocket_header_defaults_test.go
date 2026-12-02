@@ -3,8 +3,81 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestLoadConfigOptional_CodexFingerprintMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, tc := range []struct {
+		value string
+		want  CodexFingerprintMode
+	}{
+		{value: "  SeSsIoN  ", want: CodexFingerprintSession},
+		{value: "off", want: CodexFingerprintOff},
+		{value: "unknown"},
+	} {
+		body := "config-version: 8\nupstream:\n  codex:\n    fingerprint-mode: \"" + tc.value + "\"\n"
+		if errWrite := os.WriteFile(path, []byte(body), 0o600); errWrite != nil {
+			t.Fatal(errWrite)
+		}
+		cfg, errLoad := LoadConfigOptional(path, false)
+		if tc.want == "" {
+			if errLoad == nil {
+				t.Fatalf("invalid fingerprint mode %q was accepted", tc.value)
+			}
+		} else if errLoad != nil || cfg.Codex.FingerprintMode != tc.want {
+			t.Fatalf("fingerprint mode %q: config = %v, error = %v", tc.value, cfg, errLoad)
+		}
+	}
+}
+
+func TestCodexFingerprintModeSurvivesConfigMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		mode CodexFingerprintMode
+	}{
+		{
+			name: "legacy root",
+			yaml: "codex:\n  fingerprint-mode: device\n",
+			mode: CodexFingerprintDevice,
+		},
+		{
+			name: "canonical off wins over old OAuth override",
+			yaml: "oauth:\n  providers:\n    codex:\n      fingerprint-mode: full\nupstream:\n  codex:\n    fingerprint-mode: off\n",
+			mode: CodexFingerprintOff,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if errWrite := os.WriteFile(path, []byte(tc.yaml), 0o600); errWrite != nil {
+				t.Fatal(errWrite)
+			}
+			cfg, errLoad := LoadConfigOptional(path, false)
+			if errLoad != nil {
+				t.Fatal(errLoad)
+			}
+			if cfg.Codex.FingerprintMode != tc.mode {
+				t.Fatalf("loaded fingerprint mode = %q, want %q", cfg.Codex.FingerprintMode, tc.mode)
+			}
+			if errSave := SaveConfigPreserveComments(path, cfg, true); errSave != nil {
+				t.Fatal(errSave)
+			}
+			got, errRead := os.ReadFile(path)
+			if errRead != nil {
+				t.Fatal(errRead)
+			}
+			if !strings.Contains(string(got), "\nupstream:\n  codex:\n    fingerprint-mode: "+string(tc.mode)+"\n") {
+				t.Fatalf("saved YAML did not retain the canonical fingerprint path:\n%s", got)
+			}
+			reloaded, errReload := LoadConfigOptional(path, false)
+			if errReload != nil || reloaded.Codex.FingerprintMode != tc.mode {
+				t.Fatalf("reload after save = %v, want mode %q", errReload, tc.mode)
+			}
+		})
+	}
+}
 
 func TestLoadConfigOptional_CodexHeaderDefaults(t *testing.T) {
 	dir := t.TempDir()

@@ -240,9 +240,21 @@ func TestCodexExecutor_CompressionRejectedFallback(t *testing.T) {
 			t.Run(mode+"/"+strconv.Itoa(status), func(t *testing.T) {
 				var encodings []string
 				var firstPlain []byte
+				var firstFingerprint http.Header
+				fingerprintEnabled := status == http.StatusUnsupportedMediaType
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					encoding := r.Header.Get("Content-Encoding")
 					encodings = append(encodings, encoding)
+					if fingerprintEnabled {
+						if encoding == "zstd" {
+							firstFingerprint = r.Header.Clone()
+						}
+						for _, key := range []string{"X-Codex-Installation-Id", "Session-Id", "Thread-Id", "X-Codex-Window-Id"} {
+							if got := r.Header.Get(key); got == "" || got != firstFingerprint.Get(key) {
+								t.Errorf("fingerprint header %s changed during retry: %q", key, got)
+							}
+						}
+					}
 					wire, errRead := io.ReadAll(r.Body)
 					if errRead != nil {
 						t.Errorf("read request: %v", errRead)
@@ -294,11 +306,16 @@ func TestCodexExecutor_CompressionRejectedFallback(t *testing.T) {
 				ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", transport)
 				cfg := codexCompressionConfig()
 				cfg.Payload.Override = []config.PayloadRule{{Models: []config.PayloadModelRule{{Name: "*"}}, Params: map[string]any{"audit.-1": "once"}}}
+				auth := codexCompressionAuth()
+				if fingerprintEnabled {
+					cfg.Codex.FingerprintMode = config.CodexFingerprintSession
+					auth = codexFingerprintTestCredential("compression.json", "workspace", "test-oauth")
+				}
 				executor := NewCodexExecutor(cfg)
 				req := cliproxyexecutor.Request{Model: "gpt-5.4", Payload: codexCompressionPayload()}
 				opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
 				if mode == "stream" {
-					result, errStream := executor.ExecuteStream(ctx, codexCompressionAuth(), req, opts)
+					result, errStream := executor.ExecuteStream(ctx, auth, req, opts)
 					if errStream != nil {
 						t.Fatal(errStream)
 					}
@@ -311,7 +328,7 @@ func TestCodexExecutor_CompressionRejectedFallback(t *testing.T) {
 					if mode == "compact" {
 						opts.Alt = "responses/compact"
 					}
-					if _, errExecute := executor.Execute(ctx, codexCompressionAuth(), req, opts); errExecute != nil {
+					if _, errExecute := executor.Execute(ctx, auth, req, opts); errExecute != nil {
 						t.Fatal(errExecute)
 					}
 				}

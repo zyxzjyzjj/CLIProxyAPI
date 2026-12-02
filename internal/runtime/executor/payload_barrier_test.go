@@ -485,7 +485,7 @@ func TestPayloadBarrierMultiExecutorSingleDocConsistency(t *testing.T) {
 		reqCtx := helps.WithPayloadFinalizer(ctx, helps.NewPayloadFinalizer(cfg, exec.Identifier(), "gpt-5", "codex", "", raw, req, opts))
 
 		doc := ojson.NewDoc(bytes.Clone(raw))
-		_, out, errCache := exec.cacheHelperDoc(reqCtx, opts.SourceFormat, "https://chatgpt.com/backend-api/codex/responses", req, doc, nil, opts.Headers)
+		_, out, errCache := exec.cacheHelperDoc(reqCtx, "https://chatgpt.com/backend-api/codex/responses", req, doc, nil, opts)
 		if errCache != nil {
 			t.Fatalf("cacheHelperDoc error: %v", errCache)
 		}

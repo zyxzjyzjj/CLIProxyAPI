@@ -189,7 +189,7 @@ func ValidateCodexSessionInstructionMarker(body []byte, from sdktranslator.Forma
 	return nil
 }
 
-func codexInstructionFieldsUnique(root ojson.Result, fields ...string) bool {
+func codexJSONObjectFieldsUnique(root ojson.Result, fields ...string) bool {
 	var seen uint32
 	unique := true
 	root.ForEach(func(key, _ ojson.Result) bool {
@@ -239,7 +239,7 @@ func PrepareCodexSessionInstructions(ctx context.Context, doc *ojson.Doc, req cl
 	}
 	kind := strings.TrimSpace(raw.Get("type").String())
 	if (kind != "" && kind != "response.create" && kind != "response.append") ||
-		!codexInstructionFieldsUnique(raw, "type", "previous_response_id", "instructions", "input") {
+		!codexJSONObjectFieldsUnique(raw, "type", "previous_response_id", "instructions", "input") {
 		return turn, codexSessionInstructionPayload()
 	}
 	parent := strings.TrimSpace(raw.Get("previous_response_id").String())
@@ -337,7 +337,7 @@ func codexSessionInstructionsReplay() error {
 }
 
 func codexSessionInstructionPrefix(item ojson.Result, digest string) bool {
-	if !codexInstructionFieldsUnique(item, "type", "role", "content") {
+	if !codexJSONObjectFieldsUnique(item, "type", "role", "content") {
 		return false
 	}
 	typ := item.Get("type")
@@ -347,7 +347,7 @@ func codexSessionInstructionPrefix(item ojson.Result, digest string) bool {
 	text := item.Get("content")
 	if text.IsArray() {
 		if text.Get("#").Int() != 1 || text.Get("0.type").String() != "input_text" ||
-			!codexInstructionFieldsUnique(text.Get("0"), "type", "text") {
+			!codexJSONObjectFieldsUnique(text.Get("0"), "type", "text") {
 			return false
 		}
 		text = text.Get("0.text")
@@ -368,7 +368,7 @@ func (t *CodexInstructionTurn) CheckFinal(body []byte) error {
 		return nil
 	}
 	root := ojson.GetBytesNoCopy(body, "@this")
-	if !codexInstructionFieldsUnique(root, "previous_response_id", "input", "type", "instructions") ||
+	if !codexJSONObjectFieldsUnique(root, "previous_response_id", "input", "type", "instructions") ||
 		root.Get("previous_response_id").String() != t.parent {
 		return codexSessionInstructionsReplay()
 	}
@@ -398,7 +398,7 @@ func (t CodexInstructionTurn) LogBody(body []byte) []byte {
 func (t CodexInstructionTurn) Managed() bool { return t.managed }
 
 func (t CodexInstructionTurn) AllowsControl(body []byte, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) bool {
-	return codexInstructionFieldsUnique(ojson.GetBytesNoCopy(body, "@this"), "type", "previous_response_id") &&
+	return codexJSONObjectFieldsUnique(ojson.GetBytesNoCopy(body, "@this"), "type", "previous_response_id") &&
 		(!t.managed || (t.key != "" && t.key == codexInstructionKey(req, opts)))
 }
 

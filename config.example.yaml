@@ -456,6 +456,13 @@ client:
 # Shared upstream behavior applies to OAuth and API-key credentials.
 upstream:
   codex:
+    # Account fingerprint convergence for Codex OAuth Responses requests.
+    # off: disabled (default). device: one installation, with each client session
+    # and thread scoped to its credential. session: one session, with a thread
+    # per client session. full: one session and thread per credential.
+    # Set "codex_fingerprint_mode" in a Codex OAuth JSON file to override this.
+    # Fingerprint IDs are derived from stable credential and account identifiers.
+    fingerprint-mode: "off"
     # Experimental full-duplex Codex Responses WebSocket steering (default: false).
     # Keeps one upstream account/model per socket; accepted input is never replayed.
     response-steering: false

@@ -365,7 +365,45 @@ func (c ResponseCompressionConfig) EffectiveMinBytes() int {
 }
 
 // CodexConfig configures provider-wide Codex request behavior.
+type CodexFingerprintMode string
+
+const (
+	CodexFingerprintOff     CodexFingerprintMode = "off"
+	CodexFingerprintDevice  CodexFingerprintMode = "device"
+	CodexFingerprintSession CodexFingerprintMode = "session"
+	CodexFingerprintFull    CodexFingerprintMode = "full"
+)
+
+// ParseCodexFingerprintMode validates the mode used by config and OAuth records.
+func ParseCodexFingerprintMode(value string) (CodexFingerprintMode, error) {
+	mode := CodexFingerprintMode(strings.ToLower(strings.TrimSpace(value)))
+	switch mode {
+	case "", CodexFingerprintOff:
+		return CodexFingerprintOff, nil
+	case CodexFingerprintDevice, CodexFingerprintSession, CodexFingerprintFull:
+		return mode, nil
+	default:
+		return "", fmt.Errorf("invalid Codex fingerprint mode %q (expected off, device, session, or full)", value)
+	}
+}
+
+func (m *CodexFingerprintMode) UnmarshalYAML(value *yaml.Node) error {
+	var raw string
+	if errDecode := value.Decode(&raw); errDecode != nil {
+		return errDecode
+	}
+	mode, errMode := ParseCodexFingerprintMode(raw)
+	if errMode != nil {
+		return errMode
+	}
+	*m = mode
+	return nil
+}
+
 type CodexConfig struct {
+	// FingerprintMode is the default account fingerprint mode for Codex OAuth credentials.
+	FingerprintMode CodexFingerprintMode `yaml:"fingerprint-mode,omitempty" json:"fingerprint-mode,omitempty"`
+
 	// WebsocketCompression controls upstream and downstream permessage-deflate; unset means enabled.
 	WebsocketCompression *bool `yaml:"websocket-compression,omitempty" json:"websocket-compression,omitempty"`
 	// UpstreamRequestCompression enables zstd request bodies for the ChatGPT Codex backend.

@@ -152,14 +152,15 @@ func (e *CodexExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth
 
 func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, rawJSON []byte, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
 	doc := ojson.NewDoc(rawJSON)
-	return e.cacheHelperDoc(ctx, from, url, req, doc, auth, headerSets...)
+	opts := cliproxyexecutor.Options{SourceFormat: from}
+	if len(headerSets) > 0 {
+		opts.Headers = headerSets[0]
+	}
+	return e.cacheHelperDoc(ctx, url, req, doc, auth, opts)
 }
 
-func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, doc *ojson.Doc, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
-	var headers http.Header
-	if len(headerSets) > 0 {
-		headers = headerSets[0]
-	}
+func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, url string, req cliproxyexecutor.Request, doc *ojson.Doc, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options) (*http.Request, []byte, error) {
+	from, headers := opts.SourceFormat, opts.Headers
 	var cache helps.CodexCache
 	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
 		modelName := ""
@@ -202,10 +203,22 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cache.ID)
 	}
 	helps.SanitizeCodexInputItemIDsDoc(doc)
+	var fingerprint *helps.CodexFingerprint
+	isResponses := strings.HasSuffix(url, "/responses")
+	if doc != nil && (isResponses || strings.HasSuffix(url, "/responses/compact")) {
+		var errFingerprint error
+		fingerprint, errFingerprint = prepareCodexFingerprint(ctx, e.cfg, auth, opts, doc, cache.ID, isResponses)
+		if errFingerprint != nil {
+			return nil, nil, errFingerprint
+		}
+	}
 	helps.FinalizePayloadDoc(ctx, doc)
 	var rawJSON []byte
 	if doc != nil {
 		rawJSON = doc.Bytes()
+	}
+	if errFingerprint := fingerprint.CheckBody(rawJSON); errFingerprint != nil {
+		return nil, nil, statusErr{code: http.StatusBadRequest, msg: errFingerprint.Error()}
 	}
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(rawJSON, from); errMarker != nil {
 		return nil, nil, errMarker
@@ -227,7 +240,7 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 			}
 		}
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(wireBody))
+	httpReq, err := http.NewRequestWithContext(helps.WithCodexFingerprint(ctx, fingerprint), http.MethodPost, url, bytes.NewReader(wireBody))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -242,6 +255,29 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 		httpReq.Header.Set("Session-Id", cache.ID)
 	}
 	return httpReq, rawJSON, nil
+}
+
+func prepareCodexFingerprint(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, opts cliproxyexecutor.Options, doc *ojson.Doc, fallbackSession string, includeMetadata bool) (*helps.CodexFingerprint, error) {
+	headers := opts.Headers
+	if codexAuthUsesAPIKey(auth) || codexUseSIWCForRequest(ctx, auth, headers) {
+		return nil, nil
+	}
+	if headers == nil {
+		if ginCtx, ok := ctx.Value("gin").(*gin.Context); ok && ginCtx.Request != nil {
+			headers = ginCtx.Request.Header
+		}
+	}
+	if fallbackSession == "" {
+		fallbackSession = helps.ProviderSessionUUID("codex", opts.Metadata)
+	}
+	fingerprint, errFingerprint := helps.ResolveCodexFingerprint(cfg, auth, headers, doc, fallbackSession)
+	if errFingerprint != nil {
+		return nil, errFingerprint
+	}
+	if errApply := fingerprint.ApplyBody(doc, includeMetadata); errApply != nil {
+		return nil, statusErr{code: http.StatusBadRequest, msg: errApply.Error()}
+	}
+	return fingerprint, nil
 }
 
 // alignCodexContentEncoding inspects a replay copy without consuming the live request body.
