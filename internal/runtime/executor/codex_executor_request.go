@@ -267,8 +267,8 @@ func prepareCodexFingerprint(ctx context.Context, cfg *config.Config, auth *clip
 			headers = ginCtx.Request.Header
 		}
 	}
-	if fallbackSession == "" {
-		fallbackSession = helps.ProviderSessionUUID("codex", opts.Metadata)
+	if executionSession := helps.ProviderSessionUUID("codex", opts.Metadata); executionSession != "" {
+		fallbackSession = executionSession
 	}
 	fingerprint, errFingerprint := helps.ResolveCodexFingerprint(cfg, auth, headers, doc, fallbackSession)
 	if errFingerprint != nil {

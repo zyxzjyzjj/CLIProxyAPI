@@ -106,7 +106,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 	wsURL := prepared.wsURL
 	wsHeaders := prepared.wsHeaders
 	useSIWC := prepared.useSIWC
-	target := codexWebsocketTargetOptions{useSIWC: useSIWC, fingerprintScope: prepared.fingerprintScope}
+	target := codexWebsocketTargetOptions{useSIWC: useSIWC, fingerprintScope: prepared.fingerprint.ConnectionScope()}
 	replayScope := prepared.replayScope
 	optimizeMultiAgentV2 := prepared.optimizeMultiAgentV2
 	multiAgentV2Conflict := prepared.multiAgentV2Conflict
@@ -902,7 +902,7 @@ type codexWebsocketPrepared struct {
 	upstreamModel        string
 	wsURL                string
 	wsHeaders            http.Header
-	fingerprintScope     string
+	fingerprint          *helps.CodexFingerprint
 	useSIWC              bool
 	replayScope          codexReasoningReplayScope
 	optimizeMultiAgentV2 bool
@@ -1057,7 +1057,7 @@ func (e *CodexWebsocketsExecutor) prepareCodexWebsocketStream(ctx context.Contex
 		upstreamModel:        upstreamModel,
 		wsURL:                wsURL,
 		wsHeaders:            wsHeaders,
-		fingerprintScope:     target.fingerprintScope,
+		fingerprint:          fingerprint,
 		useSIWC:              useSIWC,
 		replayScope:          replayScope,
 		optimizeMultiAgentV2: optimizeMultiAgentV2,

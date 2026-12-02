@@ -427,7 +427,20 @@ func applyAuthFileFieldsPatch(targetAuth *coreauth.Auth, req map[string]json.Raw
 			targetAuth.Metadata = make(map[string]any)
 		}
 
-		if fieldPath == coreauth.AttributeWeight {
+		if rootAuthFileField(fieldPath) == coreauth.CredentialConcurrencyField {
+			if fieldPath != coreauth.CredentialConcurrencyField {
+				return &authFileFieldPatchError{message: "concurrency does not support nested fields"}
+			}
+			if value == nil {
+				// Token stores can merge missing metadata from disk during a refresh.
+				// An explicit zero keeps a cleared limit unlimited after that merge.
+				value = 0
+			}
+			targetAuth.Metadata[fieldPath] = value
+			if _, errLimit := targetAuth.CredentialConcurrencyLimit(); errLimit != nil {
+				return &authFileFieldPatchError{message: errLimit.Error()}
+			}
+		} else if fieldPath == coreauth.AttributeWeight {
 			if value == nil {
 				delete(targetAuth.Metadata, coreauth.AttributeWeight)
 			} else {

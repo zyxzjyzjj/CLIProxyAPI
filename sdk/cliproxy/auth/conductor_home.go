@@ -2813,6 +2813,7 @@ func (m *Manager) isSessionAffinityBoundToOtherAuth(routeModel string, opts clip
 }
 
 func (m *Manager) tryAntigravityCreditsExecuteCandidates(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, routeModel string, candidates []creditsCandidateEntry) (cliproxyexecutor.Response, bool, error) {
+	scope := requestInFlightScope(ctx)
 	maxRetryCredentials := m.MaxRetryCredentials()
 	refusedAuths := requestRefusedAuthsFromContext(ctx)
 	priorAttempted := requestAttemptedAuthsFromContext(ctx)
@@ -2822,6 +2823,7 @@ func (m *Manager) tryAntigravityCreditsExecuteCandidates(ctx context.Context, re
 	}
 	attempted := make(map[string]struct{})
 	for _, c := range candidates {
+		scope.releaseCredential()
 		if errCtx := ctx.Err(); errCtx != nil {
 			return cliproxyexecutor.Response{}, false, errCtx
 		}
@@ -2833,6 +2835,11 @@ func (m *Manager) tryAntigravityCreditsExecuteCandidates(ctx context.Context, re
 		}
 		models, pooled, aliasResult, routing := m.executionModelCandidatesWithAlias(c.auth, routeModel)
 		if len(models) == 0 {
+			continue
+		}
+		if busy, err := m.tryCredentialSlot(scope, c.auth); err != nil {
+			return cliproxyexecutor.Response{}, false, err
+		} else if busy != nil {
 			continue
 		}
 		creditsOpts := ensureRequestedModelMetadata(opts, routeModel)
@@ -2991,6 +2998,7 @@ func (m *Manager) tryAntigravityCreditsExecuteStream(ctx context.Context, req cl
 }
 
 func (m *Manager) tryAntigravityCreditsExecuteStreamCandidates(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, routeModel string, candidates []creditsCandidateEntry) (*cliproxyexecutor.StreamResult, bool, error) {
+	scope := requestInFlightScope(ctx)
 	maxRetryCredentials := m.MaxRetryCredentials()
 	refusedAuths := requestRefusedAuthsFromContext(ctx)
 	priorAttempted := requestAttemptedAuthsFromContext(ctx)
@@ -3000,6 +3008,7 @@ func (m *Manager) tryAntigravityCreditsExecuteStreamCandidates(ctx context.Conte
 	}
 	attempted := make(map[string]struct{})
 	for _, c := range candidates {
+		scope.releaseCredential()
 		if errCtx := ctx.Err(); errCtx != nil {
 			return nil, false, errCtx
 		}
@@ -3011,6 +3020,11 @@ func (m *Manager) tryAntigravityCreditsExecuteStreamCandidates(ctx context.Conte
 		}
 		models, pooled, aliasResult, routing := m.executionModelCandidatesWithAlias(c.auth, routeModel)
 		if len(models) == 0 {
+			continue
+		}
+		if busy, err := m.tryCredentialSlot(scope, c.auth); err != nil {
+			return nil, false, err
+		} else if busy != nil {
 			continue
 		}
 		creditsOpts := ensureRequestedModelMetadata(opts, routeModel)

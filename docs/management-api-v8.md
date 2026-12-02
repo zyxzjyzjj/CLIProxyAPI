@@ -326,6 +326,25 @@ The v0 callback and credential-list contracts are unchanged. SIWC activation,
 unbinding, and standalone SIWC credential creation are not separate management
 operations in this release.
 
+## Standalone account concurrency
+
+For a file-backed credential, `PATCH /v8/management/credentials/fields` accepts
+`{"name":"account.json","concurrency":2}`. The cap is shared across models and
+request formats for this credential on this process. A missing field, zero, or a
+patch value of `null` permits unlimited requests. Positive limits accept whole
+numbers up to 1,000,000. Updating a cap leaves admitted requests running.
+
+The scheduler tries another eligible credential when one is full. With no
+capacity it waits up to 30 seconds with at most 100 waiters per preferred
+credential, or 120 seconds and 3 waiters for an explicitly pinned credential.
+Exhausting the queue or its deadline returns HTTP 429. A stream holds one slot
+until completion or cancellation, including turns on a retained duplex stream.
+
+Standalone credential-list entries expose `current_concurrency` and `concurrency`.
+`GET /v8/management/credentials/concurrency` returns `{"active":{"account.json":1}}`
+keyed by credential ID. Omitted IDs in a valid map have zero occupancy. Home
+mode returns `{"active":null}` because Home owns admission.
+
 ## Session affinity release
 
 Release session-affinity bindings without restarting the server or interrupting

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -182,9 +183,15 @@ func TestManager_InFlightSnapshot_Streaming(t *testing.T) {
 	if snapshot := m.InFlightSnapshot(); snapshot.InFlight != 1 {
 		t.Fatalf("expected stream to remain in flight, snapshot: %+v", snapshot)
 	}
+	if used := m.CredentialConcurrencySnapshot()["auth-inflight-stream-1"]; used != 1 {
+		t.Fatalf("open stream occupies %d slots, want 1", used)
+	}
 
 	close(chunks)
 	for range result.Chunks {
+	}
+	if used := m.CredentialConcurrencySnapshot()["auth-inflight-stream-1"]; used != 0 {
+		t.Fatalf("completed stream still occupies %d slots", used)
 	}
 	waitForInFlightCount(t, m, 0)
 }
@@ -201,6 +208,198 @@ func TestManager_InFlightSnapshot_DisabledInHomeMode(t *testing.T) {
 	snapshot := m.InFlightSnapshot()
 	if snapshot.InFlight != 0 {
 		t.Fatalf("expected empty snapshot in home mode, got %+v", snapshot)
+	}
+}
+
+type concurrencyTestCall struct {
+	id     string
+	finish chan struct{}
+}
+
+type concurrencyTestExecutor struct {
+	*inFlightBlockingExecutor
+	calls chan concurrencyTestCall
+}
+
+func (e *concurrencyTestExecutor) Execute(ctx context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	call := concurrencyTestCall{id: auth.ID, finish: make(chan struct{})}
+	e.calls <- call
+	select {
+	case <-call.finish:
+		return cliproxyexecutor.Response{}, nil
+	case <-ctx.Done():
+		return cliproxyexecutor.Response{}, ctx.Err()
+	}
+}
+
+func TestCredentialConcurrencyFailoverQueueAndCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	e := &concurrencyTestExecutor{newInFlightBlockingExecutor("slot-test"), make(chan concurrencyTestCall, 4)}
+	m := NewManager(nil, &FillFirstSelector{}, nil)
+	m.RegisterExecutor(e)
+	model := "slot-test-model"
+	ids := []string{"slot-a", "slot-b"}
+	for _, id := range ids {
+		registerInFlightAuth(t, m, id, e.Identifier(), model)
+		a, _ := m.GetByID(id)
+		a.Metadata = map[string]any{CredentialConcurrencyField: 1}
+		if _, err := m.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(ctx context.Context, pinned string) <-chan error {
+		done := make(chan error, 1)
+		opts := cliproxyexecutor.Options{}
+		if pinned != "" {
+			opts.Metadata = map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: pinned}
+		}
+		go func() {
+			_, err := m.Execute(ctx, []string{e.Identifier()}, cliproxyexecutor.Request{Model: model}, opts)
+			done <- err
+		}()
+		return done
+	}
+	next := func() concurrencyTestCall {
+		t.Helper()
+		select {
+		case call := <-e.calls:
+			return call
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return concurrencyTestCall{}
+		}
+	}
+	firstDone := start(ctx, "")
+	first := next()
+	secondDone := start(ctx, "")
+	second := next()
+	if first.id == second.id {
+		t.Fatal("saturated credential was reused")
+	}
+	requestCtx, cancelRequest := context.WithCancel(ctx)
+	defer cancelRequest()
+	cancelled := start(requestCtx, first.id)
+	waitQueued := func(id string) {
+		t.Helper()
+		for {
+			m.inFlightTracker.mu.Lock()
+			n := m.inFlightTracker.waiting[id]
+			m.inFlightTracker.mu.Unlock()
+			if n == 1 {
+				return
+			}
+			select {
+			case call := <-e.calls:
+				t.Fatalf("over-admitted %s", call.id)
+			case <-ctx.Done():
+				t.Fatal("no queued request", ctx.Err())
+			default:
+				runtime.Gosched()
+			}
+		}
+	}
+	waitQueued(first.id)
+	cancelRequest()
+	if err := <-cancelled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled wait: %v", err)
+	}
+	thirdDone := start(ctx, first.id)
+	waitQueued(first.id)
+	if active := m.CredentialConcurrencySnapshot(); active[first.id] != 1 || active[second.id] != 1 {
+		t.Fatal(active)
+	}
+	close(first.finish)
+	if err := <-firstDone; err != nil {
+		t.Fatal(err)
+	}
+	third := next()
+	if third.id != first.id {
+		t.Fatalf("pinned waiter switched from %s to %s", first.id, third.id)
+	}
+	close(third.finish)
+	close(second.finish)
+	if err := <-thirdDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatal(err)
+	}
+	if active := m.CredentialConcurrencySnapshot(); len(active) != 0 {
+		t.Fatalf("leaked slots: %v", active)
+	}
+}
+
+func TestCredentialConcurrencyPinnedQueueFullAndHotLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	e := &concurrencyTestExecutor{newInFlightBlockingExecutor("pinned-limit"), make(chan concurrencyTestCall, 5)}
+	m := NewManager(nil, nil, nil)
+	m.RegisterExecutor(e)
+	const id, model = "pinned-limit-account", "pinned-limit-model"
+	registerInFlightAuth(t, m, id, e.Identifier(), model)
+	change := func(limit int) {
+		t.Helper()
+		a, _ := m.GetByID(id)
+		a.Metadata = map[string]any{CredentialConcurrencyField: limit}
+		if _, err := m.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() <-chan error {
+		ch := make(chan error, 1)
+		go func() {
+			opts := cliproxyexecutor.Options{Metadata: map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: id}}
+			_, err := m.Execute(ctx, []string{e.Identifier()}, cliproxyexecutor.Request{Model: model}, opts)
+			ch <- err
+		}()
+		return ch
+	}
+	change(1)
+	firstDone := start()
+	var first concurrencyTestCall
+	select {
+	case first = <-e.calls:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var waiting []<-chan error
+	for range 3 {
+		waiting = append(waiting, start())
+	}
+	for {
+		m.inFlightTracker.mu.Lock()
+		n := m.inFlightTracker.waiting[id]
+		m.inFlightTracker.mu.Unlock()
+		if n == 3 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("waiters did not reach the bound")
+		}
+		runtime.Gosched()
+	}
+	if err := <-start(); statusCodeFromError(err) != http.StatusTooManyRequests {
+		t.Fatalf("queue overflow: %v", err)
+	}
+	change(2)
+	select {
+	case next := <-e.calls:
+		if used := m.CredentialConcurrencySnapshot()[id]; used != 2 {
+			t.Fatalf("current=%d after hot edit", used)
+		}
+		cancel()
+		close(next.finish)
+	case <-ctx.Done():
+		t.Fatal("raising cap did not admit a waiter")
+	}
+	close(first.finish)
+	<-firstDone
+	for _, done := range waiting {
+		<-done
+	}
+	if active := m.CredentialConcurrencySnapshot(); len(active) != 0 {
+		t.Fatalf("slots after cancellation: %v", active)
 	}
 }
 

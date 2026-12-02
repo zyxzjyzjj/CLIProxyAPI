@@ -123,6 +123,9 @@ func (h *Handler) ListAuthFiles(c *gin.Context) {
 	host := h.pluginHost
 	h.mu.Unlock()
 	quota := authFileQuotaContext{v8: c.GetBool(ConfigV8ContextKey)}
+	if quota.v8 {
+		quota.credentialConcurrency = h.authManager.CredentialConcurrencySnapshot()
+	}
 	if host != nil {
 		quota.pluginIDs = host.QuotaProviderPluginIDs(c.Request.Context())
 	}
@@ -485,6 +488,7 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagi
 
 // authFileQuotaContext carries request-scoped quota capability data for auth file entries.
 type authFileQuotaContext struct {
+	credentialConcurrency map[string]int
 	// pluginIDs maps normalized provider keys to the quota plugin selected for them.
 	// A nil map means no quota plugins are available.
 	pluginIDs map[string]string
@@ -692,6 +696,12 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 		"size":           int64(0),
 	}
 	entry["success"] = auth.Success
+	if quota.credentialConcurrency != nil {
+		entry["current_concurrency"] = quota.credentialConcurrency[auth.ID]
+		if limit, err := auth.CredentialConcurrencyLimit(); err == nil {
+			entry[coreauth.CredentialConcurrencyField] = limit
+		}
+	}
 	entry["failed"] = auth.Failed
 	entry["recent_requests"] = auth.RecentRequestsSnapshot(time.Now())
 	entry["quota"] = quotaObservationPayloadForProvider(auth.Provider, auth.Quota)

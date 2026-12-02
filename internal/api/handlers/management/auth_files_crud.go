@@ -845,6 +845,9 @@ func (h *Handler) buildAuthsFromFileDataV8(path string, data []byte) ([]*coreaut
 		return nil, nil, fmt.Errorf("%w: %w", errInvalidAuthFile, errParseMeta)
 	}
 	coreauth.NormalizeCredentialMetadata(metadata)
+	if _, errLimit := (&coreauth.Auth{Metadata: metadata}).CredentialConcurrencyLimit(); errLimit != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errInvalidAuthFile, errLimit)
+	}
 	if errWeight := coreauth.ValidateAuthWeight(&coreauth.Auth{Metadata: metadata}); errWeight != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errInvalidAuthFile, errWeight)
 	}

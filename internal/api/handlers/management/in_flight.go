@@ -7,6 +7,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// GetCredentialConcurrency returns only active counts for a lightweight card refresh.
+// A null active map denotes a backend whose admission authority is managed by Home.
+func (h *Handler) GetCredentialConcurrency(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"active": h.authManager.CredentialConcurrencySnapshot()})
+}
+
 // inFlightResponse is the read-only payload for the standalone in-flight
 // request count endpoint. It intentionally exposes counts only: no request
 // bodies, prompts, client addresses, or credential identifiers.

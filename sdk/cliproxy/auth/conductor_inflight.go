@@ -23,21 +23,28 @@ type inFlightTracker struct {
 	count          int64
 	oldestStarted  time.Time
 	byProvider     map[string]int64
+	byCredential   map[string]int
+	waiting        map[string]int
+	slotChanged    chan struct{}
+	saturated      map[string]struct{}
 	inflightScopes map[*inFlightScope]time.Time
 }
 
 func newInFlightTracker() *inFlightTracker {
 	return &inFlightTracker{
 		byProvider:     make(map[string]int64),
+		byCredential:   make(map[string]int),
+		waiting:        make(map[string]int),
 		inflightScopes: make(map[*inFlightScope]time.Time),
 	}
 }
 
 // inFlightScope represents one tracked execution until its end is called.
 type inFlightScope struct {
-	tracker  *inFlightTracker
-	provider string
-	done     sync.Once
+	tracker    *inFlightTracker
+	provider   string
+	credential string
+	done       sync.Once
 }
 
 // setProvider updates the provider attribution of an in-flight scope without
@@ -75,6 +82,7 @@ func (s *inFlightScope) end() {
 			return
 		}
 		delete(t.inflightScopes, s)
+		s.releaseCredentialLocked()
 		t.count--
 		if next := t.byProvider[s.provider] - 1; next > 0 {
 			t.byProvider[s.provider] = next
@@ -169,9 +177,9 @@ func wrapInFlightStreamResult(result *cliproxyexecutor.StreamResult, scope *inFl
 		// or cancellation). The output channel closes only after the inner
 		// channel is fully drained so callers keep the original happens-before
 		// between stream end and upstream result bookkeeping.
+		defer close(out)
 		defer scope.end()
 		if result.Chunks == nil {
-			close(out)
 			return
 		}
 		forward := true
@@ -181,7 +189,6 @@ func wrapInFlightStreamResult(result *cliproxyexecutor.StreamResult, scope *inFl
 				forward = false
 			case chunk, ok := <-result.Chunks:
 				if !ok {
-					close(out)
 					return
 				}
 				select {
@@ -198,7 +205,6 @@ func wrapInFlightStreamResult(result *cliproxyexecutor.StreamResult, scope *inFl
 		scope.end()
 		for range result.Chunks {
 		}
-		close(out)
 	}()
 	return &cliproxyexecutor.StreamResult{Headers: result.Headers, Chunks: out}
 }

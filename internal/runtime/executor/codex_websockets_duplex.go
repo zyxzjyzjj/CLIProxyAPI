@@ -595,7 +595,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 			if errConn := prepared.sessionInstructions.OnConnection(conn); errConn != nil {
 				return rejectPreviousResponseNotFound(eventID)
 			}
-			if prepared.wsURL != initial.wsURL {
+			if prepared.wsURL != initial.wsURL || prepared.fingerprint.ConnectionScope() != initial.fingerprint.ConnectionScope() {
 				fail(cliproxyexecutor.NewUpstreamWebsocketReplayRequiredError())
 				return false
 			}
@@ -744,6 +744,16 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 						metadataMu.Lock()
 						settings = responseSettings[parent]
 						metadataMu.Unlock()
+					}
+					controlFingerprint := initial.fingerprint
+					if settings != nil && settings.fingerprint != nil {
+						controlFingerprint = settings.fingerprint
+					}
+					if errCheck := controlFingerprint.CheckBody(payload); errCheck != nil {
+						if !reject(errCheck.Error()) {
+							return
+						}
+						continue
 					}
 					if sess.sessionInstructions.Armed() && (settings == nil || !settings.sessionInstructions.AllowsControl(payload, steerReq, steerOpts)) {
 						if !rejectPreviousResponseNotFound(steerEventID) {

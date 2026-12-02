@@ -107,6 +107,9 @@ func synthesizeFileAuths(ctx *SynthesisContext, fullPath string, data []byte) ([
 	if errWeight := coreauth.ValidateAuthWeight(&coreauth.Auth{Metadata: metadata}); errWeight != nil {
 		return nil, false, fmt.Errorf("invalid weight in %s: %w", filepath.Base(fullPath), errWeight)
 	}
+	if _, errLimit := (&coreauth.Auth{Metadata: metadata}).CredentialConcurrencyLimit(); errLimit != nil {
+		return nil, false, fmt.Errorf("invalid concurrency in %s: %w", filepath.Base(fullPath), errLimit)
+	}
 	// Invalid per-account rules must not drop an existing credential: keep the valid
 	// entries and warn. Write entry points (upload and PATCH) reject them before persisting.
 	perAccountExcluded, errExcluded := ExtractExcludedModelsFromMetadata(metadata)

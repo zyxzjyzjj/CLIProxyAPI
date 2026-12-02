@@ -102,6 +102,30 @@ func TestCodexAccountFingerprintOptIn(t *testing.T) {
 	}
 }
 
+func TestCodexAccountFingerprintPreservesCustomCachePartitionsWithoutSessionHeader(t *testing.T) {
+	cfg := &config.Config{Codex: config.CodexConfig{FingerprintMode: config.CodexFingerprintSession}}
+	auth := codexFingerprintTestCredential("account.json", "workspace", "access")
+	build := func(key string) string {
+		t.Helper()
+		doc := ojson.NewDocString("{}")
+		if err := doc.Set("prompt_cache_key", key); err != nil {
+			t.Fatal(err)
+		}
+		f, err := prepareCodexFingerprint(t.Context(), cfg, auth, cliproxyexecutor.Options{}, doc, key, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.CheckBody(doc.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Get("prompt_cache_key").String()
+	}
+	first := build("custom-A")
+	if first == "custom-A" || first != build("custom-A") || first == build("custom-B") {
+		t.Fatal("distinct custom cache keys collapsed into the account session")
+	}
+}
+
 func TestCodexAccountFingerprintHTTPAndWebSocket(t *testing.T) {
 	type capturedRequest struct {
 		headers    http.Header
@@ -310,5 +334,78 @@ func TestCodexAccountFingerprintRespectsPayloadBoundary(t *testing.T) {
 		if !conflict && (ojson.GetBytes(body, "client_metadata").Exists() || ojson.GetBytes(body, "prompt_cache_key").Exists()) {
 			t.Fatalf("payload filters were undone: %s", body)
 		}
+	}
+}
+
+func TestCodexAccountFingerprintDuplexControlAndScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	upstreamFrames := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for {
+			_, payload, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			kind := ojson.GetBytes(payload, "type").String()
+			upstreamFrames <- kind
+			var events []string
+			switch kind {
+			case "response.create":
+				events = []string{`{"type":"response.created","response":{"id":"first","output":[]}}`}
+			case "response.steer":
+				events = []string{`{"type":"response.steer.failed","steer":{"id":"s","previous_response_id":"first"},"error":{"message":"steer completed without a successor"}}`, `{"type":"response.completed","response":{"id":"first","output":[]}}`}
+			}
+			for _, event := range events {
+				if err := conn.WriteMessage(websocket.TextMessage, []byte(event)); err != nil {
+					return
+				}
+			}
+		}
+	}))
+	defer server.Close()
+	input := make(chan cliproxyexecutor.WebsocketInput, 3)
+	ctx = cliproxyexecutor.WithWebsocketInput(cliproxyexecutor.WithDownstreamWebsocket(ctx), input)
+	e := NewCodexWebsocketsExecutor(&config.Config{Codex: config.CodexConfig{ResponseSteering: true, FingerprintMode: config.CodexFingerprintDevice}})
+	e.store = &codexWebsocketSessionStore{sessions: make(map[string]*codexWebsocketSession)}
+	a := codexFingerprintTestCredential("duplex-account", "workspace", "test-token")
+	a.Attributes = map[string]string{"base_url": server.URL, "websockets": "true"}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("codex"), Metadata: map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: t.Name()}}
+	req := cliproxyexecutor.Request{Model: "gpt-6-astra", Payload: []byte(`{"model":"gpt-6-astra","input":[],"client_metadata":{"session_id":"client-A"}}`)}
+	result, err := e.ExecuteStream(ctx, a, req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.CloseExecutionSession(t.Name())
+	rejected, changedScope := false, false
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			if ctx.Err() != nil {
+				t.Fatal(ctx.Err())
+			}
+			changedScope = true
+			break
+		}
+		switch ojson.GetBytes(chunk.Payload, "type").String() {
+		case "response.created":
+			input <- cliproxyexecutor.WebsocketInput{Payload: []byte(`{"type":"response.steer","previous_response_id":"first","input":"one","client_metadata":{"installation_id":"unrelated"}}`)}
+		case "error":
+			if rejected {
+				t.Fatalf("unexpected second error: %s", chunk.Payload)
+			}
+			rejected = true
+			input <- cliproxyexecutor.WebsocketInput{Payload: []byte(`{"type":"response.steer","previous_response_id":"first","input":"two"}`)}
+		case "response.completed":
+			input <- cliproxyexecutor.WebsocketInput{Payload: []byte(`{"type":"response.create","model":"gpt-6-astra","input":[],"client_metadata":{"session_id":"client-B"}}`)}
+		}
+	}
+	if !rejected || !changedScope || len(upstreamFrames) != 2 {
+		t.Fatalf("rejected=%v changedScope=%v forwarded=%d", rejected, changedScope, len(upstreamFrames))
 	}
 }

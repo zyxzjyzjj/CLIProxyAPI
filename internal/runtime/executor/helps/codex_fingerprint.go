@@ -74,13 +74,13 @@ func ResolveCodexFingerprint(cfg *config.Config, auth *cliproxyauth.Auth, header
 		turnStartedAt:  time.Now().UnixMilli(),
 	}
 	bodySession := strings.TrimSpace(doc.Get("client_metadata.session_id").String())
-	clientSession := firstCodexFingerprintValue(
+	reportedSession := firstCodexFingerprintValue(
 		HeaderValueCaseInsensitive(headers, "session-id"),
 		HeaderValueCaseInsensitive(headers, "session_id"),
 		HeaderValueCaseInsensitive(headers, "conversation_id"),
 		bodySession,
-		fallbackSession,
 	)
+	clientSession := firstCodexFingerprintValue(reportedSession, fallbackSession)
 	switch mode {
 	case config.CodexFingerprintDevice:
 		clientSession = firstCodexFingerprintValue(clientSession, fingerprint.turnID)
@@ -97,7 +97,9 @@ func ResolveCodexFingerprint(cfg *config.Config, auth *cliproxyauth.Auth, header
 		fingerprint.threadID = fingerprint.sessionID
 	}
 	if key := strings.TrimSpace(doc.Get("prompt_cache_key").String()); key != "" {
-		if key == clientSession || key == bodySession {
+		// A cache key can also be the transport's fallback session. That alone
+		// does not make it a client-reported session ID.
+		if key == reportedSession || key == bodySession {
 			fingerprint.promptCacheKey = fingerprint.sessionID
 		} else {
 			fingerprint.promptCacheKey = codexFingerprintUUID("prompt-cache", seed, key)

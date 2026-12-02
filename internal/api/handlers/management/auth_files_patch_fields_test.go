@@ -391,6 +391,70 @@ func TestPatchAuthFileFields_RejectsInvalidWeights(t *testing.T) {
 	}
 }
 
+func TestAuthFileConcurrencyPersistsAndRejectsInvalidLimits(t *testing.T) {
+	dir := t.TempDir()
+	store := fileauth.NewFileTokenStore()
+	store.SetBaseDir(dir)
+	m := coreauth.NewManager(store, nil, nil)
+	id := "capacity.json"
+	file := filepath.Join(dir, id)
+	record := &coreauth.Auth{ID: id, FileName: id, Provider: "codex", Attributes: map[string]string{"path": file}, Metadata: map[string]any{"type": "codex"}}
+	if _, err := m.Register(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: dir}, m)
+	patch := func(value string, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Set(ConfigV8ContextKey, true)
+		ctx.Request = httptest.NewRequest(http.MethodPatch, "/v8/management/credentials/fields", strings.NewReader(`{"name":"capacity.json","concurrency":`+value+`}`))
+		h.PatchAuthFileFields(ctx)
+		if rec.Code != want {
+			t.Fatalf("patch %s: %d %s", value, rec.Code, rec.Body.String())
+		}
+	}
+	patch("2", 200)
+	for _, invalid := range []string{"-1", "1.4", `"2"`, "1000001"} {
+		patch(invalid, 400)
+	}
+	row, _ := m.GetByID(id)
+	limit, err := row.CredentialConcurrencyLimit()
+	if err != nil || limit != 2 {
+		t.Fatalf("runtime cap after rejected writes: %d %v", limit, err)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal(raw, &saved); err != nil || saved["concurrency"] != float64(2) {
+		t.Fatalf("persisted cap: %v %v", saved["concurrency"], err)
+	}
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/credentials", nil)
+	ctx.Set(ConfigV8ContextKey, true)
+	h.ListAuthFiles(ctx)
+	var inventory struct {
+		Files []map[string]any `json:"files"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &inventory); err != nil || len(inventory.Files) != 1 {
+		t.Fatalf("inventory: %s", rec.Body.String())
+	}
+	if inventory.Files[0]["current_concurrency"] != float64(0) || inventory.Files[0]["concurrency"] != float64(2) {
+		t.Fatal("card values do not match native admission")
+	}
+	patch("null", 200)
+	row, _ = m.GetByID(id)
+	if limit, err := row.CredentialConcurrencyLimit(); err != nil || limit != 0 {
+		t.Fatalf("reset did not clear cap: %d %v", limit, err)
+	}
+	if raw, err := os.ReadFile(file); err != nil || json.Unmarshal(raw, &saved) != nil || saved["concurrency"] != float64(0) {
+		t.Fatal("unlimited cap did not survive persistence")
+	}
+}
+
 func TestPatchAuthFileFields_RequestRetryRoundTrip(t *testing.T) {
 	t.Setenv("MANAGEMENT_PASSWORD", "")
 
