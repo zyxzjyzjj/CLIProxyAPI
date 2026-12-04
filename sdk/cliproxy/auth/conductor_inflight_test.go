@@ -403,6 +403,55 @@ func TestCredentialConcurrencyPinnedQueueFullAndHotLimit(t *testing.T) {
 	}
 }
 
+// A retained Antigravity request uses the same queue as an explicitly pinned
+// request. Capacity probing must not move it to a second available account.
+func TestCredentialConcurrencyRespectsCommittedAntigravityRequest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	const provider, model = "antigravity", "committed-capacity-model"
+	m := NewManager(nil, &FillFirstSelector{}, nil)
+	m.RegisterExecutor(newInFlightBlockingExecutor(provider))
+	for _, id := range []string{"bound-capacity-a", "bound-capacity-b"} {
+		registerInFlightAuth(t, m, id, provider, model)
+	}
+	a, _ := m.GetByID("bound-capacity-a")
+	a.Metadata = map[string]any{CredentialConcurrencyField: 1}
+	a, err := m.Update(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := m.beginInFlight(provider)
+	defer owner.end()
+	if blocked, err := m.tryCredentialSlot(owner, a); err != nil || blocked != nil {
+		t.Fatalf("claim initial slot: %v", err)
+	}
+	ctx = withAntigravityRequestCredentialTracking(ctx, cliproxyexecutor.Request{Payload: []byte(`{"continuation_token":"opaque"}`)}, cliproxyexecutor.Options{})
+	if err := verifyAntigravityRequestCredential(ctx, provider, a, true); err != nil {
+		t.Fatal(err)
+	}
+	waiter := m.beginInFlight(provider)
+	defer waiter.end()
+	ctx = contextWithInFlightScope(ctx, waiter)
+	opts := cliproxyexecutor.Options{Metadata: map[string]any{cliproxyexecutor.PinnedAuthMetadataKey: "bound-capacity-b"}}
+	if _, _, _, err := m.pickExecutionAuth(ctx, []string{provider}, model, opts, nil); !isAntigravityCredentialReplayError(err) {
+		t.Fatalf("conflicting pin should preserve upstream's replay refusal: %v", err)
+	}
+	for range 3 {
+		leave, ok := m.inFlightTracker.enterCredentialQueue(a.ID, 3)
+		if !ok {
+			t.Fatal("could not fill the pinned queue")
+		}
+		defer leave()
+	}
+	if _, _, _, err := m.pickExecutionAuth(ctx, []string{provider}, model, cliproxyexecutor.Options{}, nil); statusCodeFromError(err) != http.StatusTooManyRequests {
+		t.Fatalf("full queue for committed account: %v", err)
+	}
+	counts := m.CredentialConcurrencySnapshot()
+	if counts[a.ID] != 1 || counts["bound-capacity-b"] != 0 {
+		t.Fatalf("account occupancy after refusal: %v", counts)
+	}
+}
+
 // inFlightRetryableStatusError is a retryable upstream error for retry tests.
 type inFlightRetryableStatusError struct{}
 

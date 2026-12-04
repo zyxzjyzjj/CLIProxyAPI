@@ -150,17 +150,17 @@ func localCredentialBusy() error {
 func (m *Manager) pickExecutionAuth(ctx context.Context, providers []string, model string, opts cliproxyexecutor.Options, tried map[string]struct{}) (*Auth, ProviderExecutor, string, error) {
 	scope := requestInFlightScope(ctx)
 	if scope == nil || m.HomeEnabled() {
-		return m.pickNextMixed(ctx, providers, model, opts, tried)
+		return m.pickNextMixedWithLazyDiscovery(ctx, providers, model, opts, tried)
 	}
 	scope.releaseCredential()
-	pinned := pinnedAuthIDFromMetadata(opts.Metadata) != ""
+	pinned := pinnedAuthIDFromMetadata(opts.Metadata) != "" || committedAntigravityCredentialID(ctx) != ""
 	var deadline, recheck <-chan time.Time
 	for {
 		excluded := tried
 		var firstBusy string
 		var changed <-chan struct{}
 		for {
-			auth, executor, provider, err := m.pickNextMixed(ctx, providers, model, opts, excluded)
+			auth, executor, provider, err := m.pickNextMixedWithLazyDiscovery(ctx, providers, model, opts, excluded)
 			if err != nil {
 				if firstBusy != "" && (isAuthNotFoundError(err) || isAuthUnavailableError(err)) {
 					break
